@@ -1,0 +1,8 @@
+[project]
+name = "fake-news"
+version = "0.1.0"
+description = "Fake news detection using encoder-only and a generative model"
+authors = [{ name = "mkrajew" }]
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
