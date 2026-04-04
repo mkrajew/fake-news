@@ -56,9 +56,12 @@ uv run src/modeling/train.py decoder-lora
 **Evaluation (save predictions, then metrics / figures):**
 
 ```bash
-uv run src/modeling/predict.py predict-encoder
-uv run src/modeling/predict.py decoder-zero-shot
+uv run src/modeling/predict.py encoder
+uv run src/modeling/predict.py decoder
+uv run src/modeling/predict.py decoder -z
+
 uv run src/plots.py encoder
+uv run src/plots.py decoder
 uv run src/plots.py decoder --input-path data/predictions/decoder-zero-shot
 ```
 

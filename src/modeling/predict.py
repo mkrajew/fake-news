@@ -33,7 +33,7 @@ def get_model(model_dir: Path):
 @app.command(
     help="Run the fine-tuned encoder on the tokenized test set and save labels/preds as NumPy arrays."
 )
-def predict_encoder(
+def encoder(
     model_dir: Path = typer.Argument(
         MODELS_DIR / "encoder-finetuned",
         help="Path to the model directory.",
@@ -96,7 +96,7 @@ def predict_encoder(
 
 
 @app.command(help="Classify a single piece of text with the encoder model.")
-def encoder(
+def classify_encoder(
     text: str = typer.Argument(..., help="Text to encode."),
     model_dir: Path = typer.Argument(
         MODELS_DIR / "encoder-finetuned",
@@ -119,26 +119,47 @@ def encoder(
 @app.command(
     help="Run the zero-shot decoder on the tokenized test set and save predictions as NumPy arrays."
 )
-def decoder_zero_shot(
+def decoder(
+    model_dir: Path = typer.Argument(
+        MODELS_DIR / "decoder-lora",
+        help="Path to the model directory.",
+    ),
     data_dir: Path = typer.Argument(
         PROCESSED_DATA_DIR / "decoder",
         help="Path to the data directory.",
     ),
     predictions_dir: Path = typer.Option(
-        PREDICTIONS_DATA_DIR / "decoder-zero-shot",
+        PREDICTIONS_DATA_DIR / "decoder",
         "--predictions-dir",
         "-p",
         help="Path to save predictions.",
     ),
+    zero_shot: bool = typer.Option(
+        False,
+        "--zero-shot",
+        "-z",
+        help="Use zero-shot prediction.",
+    ),
 ):
-    q_config = transformers.BitsAndBytesConfig(load_in_8bit=True)
-    model = transformers.AutoModelForCausalLM.from_pretrained(
-        DECODER_MODEL_ID,
-        quantization_config=q_config,
-        device_map="auto",
-        dtype=torch.float16,
-        trust_remote_code=False,
-    )
+    if zero_shot:
+        if predictions_dir == PREDICTIONS_DATA_DIR / "decoder":
+            predictions_dir = PREDICTIONS_DATA_DIR / "decoder-zero-shot"
+        q_config = transformers.BitsAndBytesConfig(load_in_8bit=True)
+        model = transformers.AutoModelForCausalLM.from_pretrained(
+            DECODER_MODEL_ID,
+            quantization_config=q_config,
+            device_map="auto",
+            dtype=torch.float16,
+            trust_remote_code=False,
+        )
+    else:
+        model = transformers.AutoModelForCausalLM.from_pretrained(model_dir)
+    process_decoder_prediction(model, data_dir, predictions_dir)
+
+
+def process_decoder_prediction(
+    model: transformers.AutoModelForCausalLM, data_dir: Path, predictions_dir: Path
+):
     model.to(DEVICE)
     model.eval()
     logger.info("Loaded {} on {}", DECODER_MODEL_ID, DEVICE)

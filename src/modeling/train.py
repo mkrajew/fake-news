@@ -2,17 +2,23 @@ from pathlib import Path
 
 import typer
 from loguru import logger
-from tqdm import tqdm
 import numpy as np
 
 from src.config import DEVICE, MODELS_DIR, PROCESSED_DATA_DIR, DECODER_MODEL_ID
 from datasets import load_from_disk
 
 import transformers
-from transformers import AutoModelForSequenceClassification
-from transformers import TrainingArguments
-from transformers import Trainer
+from transformers import (
+    AutoModelForSequenceClassification,
+    AutoTokenizer,
+    TrainingArguments,
+    Trainer,
+)
 import torch
+
+import random
+import torch.nn as nn
+from peft import LoraConfig, get_peft_model
 
 from evaluate import load
 
@@ -126,17 +132,125 @@ def encoder(
     )
 
 
-@app.command()
-def decoder():
+@app.command(
+    help="Fine-tune Phi-4-mini-instruct for causal language modeling on tokenized train/validation data."
+)
+def decoder_lora(
+    model_dir: Path = typer.Argument(
+        MODELS_DIR / "decoder-lora",
+        help="Path to the model directory.",
+    ),
+    data_dir: Path = typer.Argument(
+        PROCESSED_DATA_DIR / "decoder",
+        help="Path to the data directory.",
+    ),
+):
+    logger.info("Starting decoder LoRA training | device={}", DEVICE)
+
+    logger.info("Loading base model (8-bit, float16, device_map=auto)")
     q_config = transformers.BitsAndBytesConfig(load_in_8bit=True)
-    model = transformers.AutoModelForCausalLM.from_pretrained(
+    peft_model = transformers.AutoModelForCausalLM.from_pretrained(
         DECODER_MODEL_ID,
         quantization_config=q_config,
         device_map="auto",
-        torch_dtype=torch.float16,
-        trust_remote_code=True,
-        low_cpu_mem_usage=True,
+        dtype=torch.float16,
+        trust_remote_code=False,
     )
+    logger.info("Base causal LM loaded")
+
+    linear_module_names = []
+    for name, module in peft_model.named_modules():
+        if isinstance(module, nn.Linear):
+            linear_module_names.append(name)
+
+    half_linear_names = random.sample(
+        linear_module_names, len(linear_module_names) // 2
+    )
+    logger.info(
+        "LoRA target_modules | linear_layers={} sampled_half={}",
+        len(linear_module_names),
+        len(half_linear_names),
+    )
+
+    torch.cuda.empty_cache()
+
+    peft_config = {
+        "r": 8,
+        "lora_alpha": 32,
+        "lora_dropout": 0.05,
+        "bias": "none",
+        "task_type": "CAUSAL_LM",
+        "target_modules": half_linear_names,
+        "modules_to_save": None,
+    }
+    config = LoraConfig(**peft_config)
+
+    # config = LoraConfig(r=8, lora_alpha=16, target_modules="all-linear",
+    #                     bias="none", lora_dropout=0.05, task_type=TaskType.CAUSAL_LM)
+
+    # Utworzenie modelu do efektywnego dostrajania bazując na kopii modelu
+    peft_model = get_peft_model(peft_model, config)
+    trainable, total = peft_model.get_nb_trainable_parameters()
+    logger.info(
+        "PEFT LoRA applied | trainable_params={} total_params={}",
+        trainable,
+        total,
+    )
+
+    tokenized_train_dataset = load_from_disk(data_dir / "train")
+    tokenized_eval_dataset = load_from_disk(data_dir / "validation")
+    logger.info(
+        "Loaded tokenized datasets | train_rows={} test_rows={}",
+        len(tokenized_train_dataset),
+        len(tokenized_eval_dataset),
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(
+        DECODER_MODEL_ID,
+        use_fast=False,
+        padding_side="left",
+        trust_remote_code=False,
+    )
+    logger.info("Tokenizer loaded | padding_side=left")
+
+    report_to = "none"  # TODO add logging to wandb
+
+    trainer = transformers.Trainer(
+        model=peft_model,
+        train_dataset=tokenized_train_dataset,
+        eval_dataset=tokenized_eval_dataset,
+        args=transformers.TrainingArguments(
+            output_dir=model_dir,
+            warmup_steps=3,
+            per_device_train_batch_size=1,
+            gradient_accumulation_steps=2,
+            max_steps=400,
+            learning_rate=2.5e-5,
+            optim="paged_adamw_8bit",
+            logging_dir=model_dir / "logs",  # Directory for storing logs
+            logging_steps=100,
+            eval_strategy="steps",  # Evaluate the model every logging step
+            eval_steps=50,  # Evaluate and save checkpoints every 50 steps
+            do_eval=True,  # Perform evaluation at the end of training
+            report_to=report_to,
+            per_device_eval_batch_size=2,
+        ),
+        data_collator=transformers.DataCollatorForLanguageModeling(
+            tokenizer, mlm=False
+        ),
+    )
+
+    torch.cuda.empty_cache()
+
+    peft_model.config.use_cache = (
+        False  # Silence the warnings. Please re-enable for inference!
+    )
+    logger.info("Training started")
+    trainer.train()
+    peft_model.config.use_cache = True
+
+    trainer.save_model(model_dir)
+    logger.info("Training finished | model saved to {}", model_dir)
 
 
 if __name__ == "__main__":
