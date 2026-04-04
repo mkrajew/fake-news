@@ -74,9 +74,10 @@ Optional: **embedding visualization** (t-SNE / UMAP on a DistilBERT `[CLS]` subs
 ### Example results (test set)
 
 | Setup | Accuracy | Precision | Recall | F1 |
-|--------|----------|-----------|--------|-----|
-| **Encoder** — fine-tuned DistilBERT | 0.9904 | 0.9924 | 0.9896 | 0.9910 |
-| **Decoder** — Phi-4-mini-instruct, zero-shot | 0.6519 | 0.6076 | 0.9642 | 0.7454 |
+|--------|----------|-----------|--------|------|
+| **Encoder** — fine-tuned DistilBERT | 0.9904  | 0.9924 | 0.9896 | 0.9910 |
+| **Decoder** — Phi-4-mini-instruct, zero-shot  | 0.6519 | 0.6076 | 0.9642 | 0.7454 |
+| **Decoder** — Phi-4-mini-instruct, LoRa-tuned | 0.7555 | 0.7476 | 0.8104 | 0.7778 |
 
 ---
 
