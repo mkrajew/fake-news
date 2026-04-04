@@ -3,27 +3,105 @@ from pathlib import Path
 import typer
 from loguru import logger
 from tqdm import tqdm
+from datasets import load_from_disk
+from transformers import AutoModelForSequenceClassification
+from transformers import AutoTokenizer
+from torch.utils.data import DataLoader
+import torch
+import numpy as np
 
-from src.config import MODELS_DIR, PROCESSED_DATA_DIR
+from src.config import MODELS_DIR, PROCESSED_DATA_DIR, PREDICTIONS_DATA_DIR
+from src.config import DEVICE
 
 app = typer.Typer()
 
 
 @app.command()
-def main(
-    # ---- REPLACE DEFAULT PATHS AS APPROPRIATE ----
-    features_path: Path = PROCESSED_DATA_DIR / "test_features.csv",
-    model_path: Path = MODELS_DIR / "model.pkl",
-    predictions_path: Path = PROCESSED_DATA_DIR / "test_predictions.csv",
-    # -----------------------------------------
+def predict_encoder(
+    model_dir: Path = typer.Argument(
+        MODELS_DIR / "encoder-finetuned",
+        help="Path to the model directory.",
+    ),
+    data_dir: Path = typer.Option(
+        PROCESSED_DATA_DIR,
+        "--data-dir",
+        "-d",
+        help="Path to the data directory.",
+    ),
+    predictions_dir: Path = typer.Option(
+        PREDICTIONS_DATA_DIR / "encoder-finetuned",
+        "--predictions-dir",
+        "-p",
+        help="Path to save predictions.",
+    ),
 ):
-    # ---- REPLACE THIS WITH YOUR OWN CODE ----
-    logger.info("Performing inference for model...")
-    for i in tqdm(range(10), total=10):
-        if i == 5:
-            logger.info("Something happened for iteration 5.")
-    logger.success("Inference complete.")
-    # -----------------------------------------
+    tokenized_test_dataset = load_from_disk(data_dir / "test")
+    logger.info(
+        "Loaded tokenized test dataset | rows={}",
+        len(tokenized_test_dataset),
+    )
+
+    model = AutoModelForSequenceClassification.from_pretrained(model_dir)
+    model.to(DEVICE)
+    model.eval()
+    logger.info("Loaded {} on {}", model_dir, DEVICE)
+
+    tokenized_test_dataset.set_format(
+        type="torch", columns=["input_ids", "attention_mask", "label"]
+    )
+    batch_size = 16
+    test_dataloader = DataLoader(tokenized_test_dataset, batch_size=batch_size)
+    logger.info(
+        "Inference dataloader | batch_size={} batches={}",
+        batch_size,
+        len(test_dataloader),
+    )
+
+    all_preds = []
+    all_labels = []
+
+    with torch.no_grad():
+        for batch in tqdm(test_dataloader, desc="predict"):
+            input_ids = batch["input_ids"].to(DEVICE)
+            attention_mask = batch["attention_mask"].to(DEVICE)
+            labels = batch["label"].to(DEVICE)
+
+            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+            preds = torch.argmax(outputs.logits, dim=-1)
+
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.cpu().numpy())
+
+    labels = [int(label) for label in all_labels]
+    preds = [int(pred) for pred in all_preds]
+    logger.info("Inference finished | samples={}", len(preds))
+
+    predictions_dir.mkdir(parents=True, exist_ok=True)
+    np.save(predictions_dir / "labels.npy", labels)
+    np.save(predictions_dir / "preds.npy", preds)
+    logger.info("Predictions saved to {}", predictions_dir.resolve())
+
+
+@app.command()
+def encoder(
+    text: str = typer.Argument(..., help="Text to encode."),
+    model_dir: Path = typer.Argument(
+        MODELS_DIR / "encoder-finetuned",
+        help="Path to the model directory.",
+    ),
+):
+    tokenizer = AutoTokenizer.from_pretrained("distilbert-base-uncased")
+    encoded = tokenizer(text, return_tensors="pt")
+    input_ids = encoded["input_ids"].to(DEVICE)
+    attention_mask = encoded["attention_mask"].to(DEVICE)
+
+    model = AutoModelForSequenceClassification.from_pretrained(model_dir)
+    model.to(DEVICE)
+    model.eval()
+    with torch.no_grad():
+        outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+        preds = torch.argmax(outputs.logits, dim=-1)
+    typer.echo(f"Prediction: {preds.item()}")
 
 
 if __name__ == "__main__":
