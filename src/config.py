@@ -2,13 +2,19 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
+from tqdm import tqdm
+
+import torch
+import transformers
+import numpy as np
+import typer
+
 
 # Load environment variables from .env file if it exists
 load_dotenv()
 
 # Paths
 PROJ_ROOT = Path(__file__).resolve().parents[1]
-logger.info(f"PROJ_ROOT path is: {PROJ_ROOT}")
 
 DATA_DIR = PROJ_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
@@ -21,12 +27,46 @@ MODELS_DIR = PROJ_ROOT / "models"
 REPORTS_DIR = PROJ_ROOT / "reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
 
-# If tqdm is installed, configure loguru with tqdm.write
+# Configure loguru with tqdm.write
 # https://github.com/Delgan/loguru/issues/135
-try:
-    from tqdm import tqdm
+logger.remove(0)
+logger.add(lambda msg: tqdm.write(msg, end=""), colorize=True)
 
-    logger.remove(0)
-    logger.add(lambda msg: tqdm.write(msg, end=""), colorize=True)
-except ModuleNotFoundError:
-    pass
+
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+# ===========================================================
+# Set seed for reproducibility
+# ===========================================================
+torch.set_float32_matmul_precision("high")
+SEED = 42
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+
+# GPU operations have a separate seed we also want to set
+if torch.cuda.is_available():
+    torch.cuda.manual_seed(SEED)
+    torch.cuda.manual_seed_all(SEED)
+
+    # Additionally, some operations on a GPU are implemented stochastic for efficiency
+    # We want to ensure that all operations are deterministic on GPU (if used) for reproducibility
+    torch.backends.cudnn.determinstic = True
+    torch.backends.cudnn.benchmark = False
+
+
+app = typer.Typer()
+
+
+@app.command()
+def inspect() -> None:
+    logger.info(f"PROJ_ROOT path is: {PROJ_ROOT}")
+    logger.info(
+        f"{torch.cuda.get_device_name()=}" if torch.cuda.is_available() else "cpu"
+    )
+    logger.info(f"PyTorch: {torch.__version__}")
+    logger.info(f"HuggingFace Transformers: {transformers.__version__}")
+
+
+if __name__ == "__main__":
+    app()
