@@ -9,6 +9,7 @@ import seaborn as sns
 from sklearn.metrics import confusion_matrix
 import torch
 from transformers import AutoModelForSequenceClassification
+from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 
 from src.config import (
     FIGURES_DIR,
@@ -28,6 +29,58 @@ BASE_ENCODER_NAME = "distilbert-base-uncased"
 app = typer.Typer()
 
 
+def plot_predictions_confusion_matrix(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    confusion_labels,
+    save: bool = False,
+    save_dir: Path | None = None,
+) -> None:
+    cm = confusion_matrix(y_true, y_pred, labels=confusion_labels)
+    lbls = ["true", "fake"]
+    fig, ax = plt.subplots(figsize=(5, 4))
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt="d",
+        cmap="Blues",
+        xticklabels=lbls,
+        yticklabels=lbls,
+        ax=ax,
+    )
+    ax.set_title("Confusion matrix")
+    ax.set_xlabel("Predicted class")
+    ax.set_ylabel("True class")
+    if save:
+        assert save_dir is not None
+        save_dir.mkdir(parents=True, exist_ok=True)
+        fig_path = save_dir / "confusion_matrix.png"
+        # savefig must run before show(): show() can clear the figure (backend-dependent).
+        fig.savefig(
+            fig_path, bbox_inches="tight", dpi=150, facecolor="white", edgecolor="none"
+        )
+        logger.info("Confusion matrix saved to {}", fig_path.resolve())
+    plt.show()
+    plt.close(fig)
+
+
+def print_binary_classification_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    pos_label,
+) -> None:
+    accuracy = accuracy_score(y_true, y_pred)
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        y_true, y_pred, average="binary", pos_label=pos_label
+    )
+    typer.echo(f"Accuracy: {accuracy:.4f}")
+    typer.echo(f"Precision: {precision:.4f}")
+    typer.echo(f"Recall: {recall:.4f}")
+    typer.echo(f"F1 Score: {f1:.4f}")
+
+
 @app.command(help="Plot a confusion matrix from saved encoder predictions.")
 def encoder(
     input_path: Path = typer.Argument(
@@ -43,22 +96,14 @@ def encoder(
 ):
     labels = np.load(input_path / "labels.npy")
     preds = np.load(input_path / "preds.npy")
-    cm = confusion_matrix(labels, preds, labels=[1, 0])
-    lbls = ["true", "fake"]
-    plt.figure(figsize=(5, 4))
-    sns.heatmap(
-        cm, annot=True, fmt="d", cmap="Blues", xticklabels=lbls, yticklabels=lbls
+    print_binary_classification_metrics(labels, preds, pos_label=1)
+    plot_predictions_confusion_matrix(
+        labels,
+        preds,
+        confusion_labels=[1, 0],
+        save=save,
+        save_dir=save_dir,
     )
-    plt.title("Confusion matrix")
-    plt.xlabel("Predicted class")
-    plt.ylabel("True class")
-    plt.show()
-    if save:
-        save_dir.mkdir(parents=True, exist_ok=True)
-        fig_path = save_dir / "confusion_matrix.png"
-        plt.savefig(fig_path, bbox_inches="tight", dpi=150)
-        plt.close()
-        logger.info("Confusion matrix saved to {}", fig_path.resolve())
 
 
 def compute_emb(tokenized_text, model, device):
@@ -192,6 +237,34 @@ def plot_embeddings(
         class_labels,
         title=f"UMAP — {encoder_label} (test subset)",
         save_path=umap_path,
+    )
+
+
+@app.command(help="Plot a confusion matrix from saved decoder predictions.")
+def decoder(
+    input_path: Path = typer.Argument(
+        PREDICTIONS_DATA_DIR / "decoder",
+        help="Path to the input directory.",
+    ),
+    save: bool = typer.Option(False, "--save", "-s", help="Save the plot."),
+    save_dir: Path = typer.Option(
+        FIGURES_DIR / "decoder",
+        "--save-dir",
+        "-d",
+        help="Path to the output directory.",
+    ),
+):
+    filtered_labels = np.load(input_path / "labels.npy")
+    filtered_preds = np.load(input_path / "preds.npy")
+    print_binary_classification_metrics(
+        filtered_labels, filtered_preds, pos_label="yes"
+    )
+    plot_predictions_confusion_matrix(
+        filtered_labels,
+        filtered_preds,
+        confusion_labels=["yes", "no"],
+        save=save,
+        save_dir=save_dir,
     )
 
 

@@ -1,11 +1,12 @@
 [project]
 name = "fake-news"
 version = "0.1.0"
-description = "Fake news detection using encoder-only and a generative model"
+description = "Comparison of Hugging Face Transformers fine-tuning on a fake-news dataset (encoder vs decoder, LoRA)."
 authors = [{ name = "mkrajew" }]
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "bitsandbytes>=0.49.2",
     "colorama>=0.4.6",
     "datasets>=4.8.4",
     "dotenv>=0.9.9",

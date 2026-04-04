@@ -6,12 +6,18 @@ from tqdm import tqdm
 from datasets import load_from_disk
 from transformers import AutoModelForSequenceClassification
 from transformers import AutoTokenizer
+import transformers
 from torch.utils.data import DataLoader
 import torch
 import numpy as np
 
-from src.config import MODELS_DIR, PROCESSED_DATA_DIR, PREDICTIONS_DATA_DIR
-from src.config import DEVICE
+from src.config import (
+    MODELS_DIR,
+    PROCESSED_DATA_DIR,
+    PREDICTIONS_DATA_DIR,
+    DECODER_MODEL_ID,
+    DEVICE,
+)
 
 app = typer.Typer()
 
@@ -108,6 +114,77 @@ def encoder(
         outputs = model(input_ids=input_ids, attention_mask=attention_mask)
         preds = torch.argmax(outputs.logits, dim=-1)
     typer.echo(f"Prediction: {preds.item()}")
+
+
+@app.command(
+    help="Run the zero-shot decoder on the tokenized test set and save predictions as NumPy arrays."
+)
+def decoder_zero_shot(
+    data_dir: Path = typer.Argument(
+        PROCESSED_DATA_DIR / "decoder",
+        help="Path to the data directory.",
+    ),
+    predictions_dir: Path = typer.Option(
+        PREDICTIONS_DATA_DIR / "decoder-zero-shot",
+        "--predictions-dir",
+        "-p",
+        help="Path to save predictions.",
+    ),
+):
+    q_config = transformers.BitsAndBytesConfig(load_in_8bit=True)
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        DECODER_MODEL_ID,
+        quantization_config=q_config,
+        device_map="auto",
+        dtype=torch.float16,
+        trust_remote_code=False,
+    )
+    model.to(DEVICE)
+    model.eval()
+    logger.info("Loaded {} on {}", DECODER_MODEL_ID, DEVICE)
+
+    tokenizer = AutoTokenizer.from_pretrained(
+        DECODER_MODEL_ID,
+        use_fast=False,
+        padding_side="left",
+        trust_remote_code=False,
+    )
+
+    def classify(model, example):
+        inputs = torch.tensor([example["input_ids"]]).to(DEVICE)
+        attention = torch.tensor([example["attention_mask"]]).to(DEVICE)
+        output = model.generate(
+            input_ids=inputs, attention_mask=attention, max_new_tokens=10
+        )[0]
+        generated_tokens = output[inputs.shape[1] :]
+        decoded = tokenizer.decode(generated_tokens, skip_special_tokens=True)
+        cleaned = decoded.strip().lower()
+        cleaned = cleaned.replace(".", "")  # remove any trailing dot
+        cleaned = cleaned.replace("<|end|>", "")
+        cleaned = cleaned.strip()
+
+        return cleaned
+
+    tokenized_test_dataset = load_from_disk(data_dir / "test")
+
+    preds, labels = [], []
+
+    with torch.no_grad():
+        for example in tqdm(tokenized_test_dataset):
+            pred = classify(model, example)
+            label = example["target"].lower()
+            preds.append(pred)
+            labels.append(label)
+
+    # Filter valid predictions (just in case model says something unexpected)
+    valid = [p in ["yes", "no"] for p in preds]
+    filtered_preds = [p for p, v in zip(preds, valid) if v]
+    filtered_labels = [l for l, v in zip(labels, valid) if v]
+
+    predictions_dir.mkdir(parents=True, exist_ok=True)
+    np.save(predictions_dir / "preds.npy", filtered_preds)
+    np.save(predictions_dir / "labels.npy", filtered_labels)
+    logger.info("Predictions saved to {}", predictions_dir.resolve())
 
 
 if __name__ == "__main__":

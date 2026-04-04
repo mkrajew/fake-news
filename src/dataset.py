@@ -225,7 +225,7 @@ def tokenize_decoder(
         remove_columns=["Unnamed: 0", "title"],
     )
     tokenized_validation_dataset = validation_dataset.map(
-        tokenize_function,
+        train_tokenize_function,
         batched=False,
         num_proc=8,
         remove_columns=["Unnamed: 0", "title"],
