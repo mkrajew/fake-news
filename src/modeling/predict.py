@@ -16,7 +16,17 @@ from src.config import DEVICE
 app = typer.Typer()
 
 
-@app.command()
+def get_model(model_dir: Path):
+    model = AutoModelForSequenceClassification.from_pretrained(model_dir)
+    model.to(DEVICE)
+    model.eval()
+    logger.info("Loaded {} on {}", model_dir, DEVICE)
+    return model
+
+
+@app.command(
+    help="Run the fine-tuned encoder on the tokenized test set and save labels/preds as NumPy arrays."
+)
 def predict_encoder(
     model_dir: Path = typer.Argument(
         MODELS_DIR / "encoder-finetuned",
@@ -41,10 +51,7 @@ def predict_encoder(
         len(tokenized_test_dataset),
     )
 
-    model = AutoModelForSequenceClassification.from_pretrained(model_dir)
-    model.to(DEVICE)
-    model.eval()
-    logger.info("Loaded {} on {}", model_dir, DEVICE)
+    model = get_model(model_dir)
 
     tokenized_test_dataset.set_format(
         type="torch", columns=["input_ids", "attention_mask", "label"]
@@ -82,7 +89,7 @@ def predict_encoder(
     logger.info("Predictions saved to {}", predictions_dir.resolve())
 
 
-@app.command()
+@app.command(help="Classify a single piece of text with the encoder model.")
 def encoder(
     text: str = typer.Argument(..., help="Text to encode."),
     model_dir: Path = typer.Argument(
@@ -95,9 +102,8 @@ def encoder(
     input_ids = encoded["input_ids"].to(DEVICE)
     attention_mask = encoded["attention_mask"].to(DEVICE)
 
-    model = AutoModelForSequenceClassification.from_pretrained(model_dir)
-    model.to(DEVICE)
-    model.eval()
+    model = get_model(model_dir)
+
     with torch.no_grad():
         outputs = model(input_ids=input_ids, attention_mask=attention_mask)
         preds = torch.argmax(outputs.logits, dim=-1)

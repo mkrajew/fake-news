@@ -31,7 +31,9 @@ def unique_output_dir(preferred: Path) -> Path:
         n += 1
 
 
-@app.command()
+@app.command(
+    help="Fine-tune DistilBERT for sequence classification on tokenized train/validation data."
+)
 def encoder(
     model_dir: Path = typer.Argument(
         MODELS_DIR / "encoder-finetuned",
