@@ -27,6 +27,8 @@ MODELS_DIR = PROJ_ROOT / "models"
 REPORTS_DIR = PROJ_ROOT / "reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
 
+DECODER_MODEL_ID = "microsoft/Phi-4-mini-instruct"
+
 # Configure loguru with tqdm.write
 # https://github.com/Delgan/loguru/issues/135
 logger.remove(0)

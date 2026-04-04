@@ -33,7 +33,7 @@ def predict_encoder(
         help="Path to the model directory.",
     ),
     data_dir: Path = typer.Option(
-        PROCESSED_DATA_DIR,
+        PROCESSED_DATA_DIR / "encoder",
         "--data-dir",
         "-d",
         help="Path to the data directory.",

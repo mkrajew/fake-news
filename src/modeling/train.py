@@ -5,12 +5,14 @@ from loguru import logger
 from tqdm import tqdm
 import numpy as np
 
-from src.config import DEVICE, MODELS_DIR, PROCESSED_DATA_DIR
+from src.config import DEVICE, MODELS_DIR, PROCESSED_DATA_DIR, DECODER_MODEL_ID
 from datasets import load_from_disk
 
+import transformers
 from transformers import AutoModelForSequenceClassification
 from transformers import TrainingArguments
 from transformers import Trainer
+import torch
 
 from evaluate import load
 
@@ -40,7 +42,7 @@ def encoder(
         help="Path to the model directory.",
     ),
     data_dir: Path = typer.Option(
-        PROCESSED_DATA_DIR,
+        PROCESSED_DATA_DIR / "encoder",
         "--data-dir",
         "-d",
         help="Path to the data directory.",
@@ -121,6 +123,19 @@ def encoder(
     logger.info(
         "Training finished | checkpoints saved to {}",
         model_dir.resolve(),
+    )
+
+
+@app.command()
+def decoder():
+    q_config = transformers.BitsAndBytesConfig(load_in_8bit=True)
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        DECODER_MODEL_ID,
+        quantization_config=q_config,
+        device_map="auto",
+        torch_dtype=torch.float16,
+        trust_remote_code=True,
+        low_cpu_mem_usage=True,
     )
 
 
